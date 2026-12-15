@@ -1,0 +1,21 @@
+name: Prueba de lectura de artefactos de VRP-chile
+"on":
+  push:
+    branches: [main]
+    paths: [".github/workflows/prueba-artefacto.yml"]
+permissions:
+  contents: read
+jobs:
+  prueba:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Listar y bajar un artefacto que el NRT ya publica
+        run: |
+          O=MendozaVolcanic/VRP-chile
+          gh api "repos/$O/actions/workflows/nrt.yml/runs?per_page=3&status=success" --jq '.workflow_runs[].id'
+          RUN=$(gh api "repos/$O/actions/workflows/nrt.yml/runs?per_page=1&status=success" --jq '.workflow_runs[0].id')
+          ID=$(gh api "repos/$O/actions/runs/$RUN/artifacts" --jq '.artifacts[0].id'); echo "artefacto $ID"
+          gh api "repos/$O/actions/artifacts/$ID/zip" > a.zip; ls -l a.zip; unzip -l a.zip
