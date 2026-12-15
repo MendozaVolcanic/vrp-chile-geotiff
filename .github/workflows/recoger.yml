@@ -1,0 +1,41 @@
+name: Recoger pasadas
+# Cada hora baja las grillas que dejó el NRT de VRP-chile, las publica como GeoTIFF y ordena el archivo (recoger.py).
+# Sin credenciales: usa el GITHUB_TOKEN de este repositorio, que puede leer los artefactos de un repositorio público.
+# Si GitHub se salta corridas no se pierde nada: los artefactos viven 7 días.
+"on":
+  schedule:
+    - cron: "47 * * * *"
+  workflow_dispatch:
+    inputs:
+      rama:
+        description: "Rama de VRP-chile que produjo los artefactos"
+        default: main
+      prefijo:
+        description: "Comienzo del nombre de los artefactos"
+        default: grillas-
+concurrency:
+  group: recoger
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+jobs:
+  recoger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RAMA: ${{ inputs.rama || 'main' }}
+      PREFIJO: ${{ inputs.prefijo || 'grillas-' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements.txt}
+      - run: pip install -q -r requirements.txt
+      - run: python recoger.py --rama "$RAMA" --prefijo "$PREFIJO"
+      # GitHub apaga los cron de un repositorio público tras 60 días sin commits, y aquí los datos no hacen commits.
+      - name: Mantener vivos los cron
+        if: always()
+        continue-on-error: true
+        run: |
+          for f in recoger.yml vigilar.yml; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$f/enable"; done

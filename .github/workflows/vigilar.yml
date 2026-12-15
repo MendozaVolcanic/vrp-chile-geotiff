@@ -1,0 +1,20 @@
+name: Vigilar que lleguen pasadas
+# Una vez al día: queda en rojo (y GitHub avisa por correo) si hace más de 48 horas que no llega ninguna pasada.
+"on":
+  schedule:
+    - cron: "23 13 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vigilar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements.txt}
+      - run: pip install -q -r requirements.txt
+      - run: python recoger.py --vigilar
