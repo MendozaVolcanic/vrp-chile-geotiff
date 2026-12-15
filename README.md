@@ -62,10 +62,13 @@ elige «Unibanda pseudocolor» y la banda 1, 2 o 3.
 ## De dónde sale
 
 - **Datos:** NASA. MODIS Nivel 1B (Terra y Aqua) y VIIRS Nivel 1B (Suomi NPP, NOAA-20 y NOAA-21), de LAADS DAAC y LANCE.
-- **Método:** la grilla y el detector siguen el código que publicó MIROVA (Middle Infrared Observation of Volcanic
-  Activity, Universidad de Turín, [mirovaweb.it](https://www.mirovaweb.it/)); referencia: Coppola et al. (2016),
-  Geological Society, London, Special Publications, 426, [doi:10.1144/SP426.5](https://doi.org/10.1144/SP426.5).
-  MIROVA no participa en este repositorio ni revisa sus resultados.
+- **Método:** el detector sigue el código que publicó MIROVA (Middle InfraRed Observation of Volcanic Activity,
+  Universidad de Turín, [mirovaweb.it](https://www.mirovaweb.it/)) para VIIRS 750 m, de Diego Coppola,
+  [doi:10.17605/OSF.IO/ZM62W](https://doi.org/10.17605/OSF.IO/ZM62W), adaptado a los otros dos sensores. La grilla es la
+  de los GeoTIFF que MIROVA publicaba. Referencias: Coppola et al. (2016),
+  [doi:10.1144/SP426.5](https://doi.org/10.1144/SP426.5), y Campus et al. (2022),
+  [doi:10.3390/s22051713](https://doi.org/10.3390/s22051713). MIROVA no participa en este repositorio ni revisa sus
+  resultados.
 - **Proceso:** el NRT de VRP-chile deja la grilla de cada pasada nueva en un artefacto temporal, y `recoger.py` la
   convierte aquí cada hora. No se interpola ni se corrige nada en este paso.
 

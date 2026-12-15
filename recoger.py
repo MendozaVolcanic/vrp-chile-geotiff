@@ -182,7 +182,8 @@ class GitHub:
 
     def asegurar_release(self, tag, titulo, notas):
         if tag not in self._ids():
-            self._gh("release", "create", tag, "-R", self.destino, "--title", titulo, "--notes", notas, "--latest=false")
+            interno = ["--prerelease"] if tag == TAG_ESTADO else []     # para que no aparezca como «Latest»
+            self._gh("release", "create", tag, "-R", self.destino, "--title", titulo, "--notes", notas, *interno)
             self._releases = None
 
     def _archivos(self, tag):
