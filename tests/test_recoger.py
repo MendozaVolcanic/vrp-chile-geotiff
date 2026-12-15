@@ -44,8 +44,17 @@ class Falso:
     def archivos(self, tag):
         return {n: f for n, (_, f) in self.rel.get(tag, {}).items()}
 
-    def bajar(self, tag, nombre):
+    def bajar(self, tag, nombre, tamano=None):
         return self.rel[tag][nombre][0]
+
+    def tamanos(self, tag):
+        return {n: len(d) for n, (d, _) in self.rel.get(tag, {}).items()}
+
+    def reparar(self, tag):
+        pass
+
+    def reemplazar(self, tag, ruta):
+        self.subir(tag, ruta)
 
     def subir(self, tag, ruta):
         self.log.append(("subir", tag, Path(ruta).name))
@@ -116,7 +125,7 @@ def test_si_la_subida_falla_el_artefacto_se_reintenta(tmp_path):
     gh = Falso(_t("2026-12-15T07:00"))
     gh.arts, gh.zips = [_art(1)], {1: _zip(**{f"{N}.npz": _npz_bytes(tmp_path)})}
     real, gh.subir = gh.subir, lambda tag, ruta: (_ for _ in ()).throw(RuntimeError("red"))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError):       # era lo único que había por hacer
         R.recoger(gh, [V], tmp_path / "w")
     gh.subir = real
     assert R.recoger(gh, [V], tmp_path / "w2") == 1
@@ -187,3 +196,107 @@ def test_frescura():
     assert R.horas_sin_novedad(gh, [V], gh.ahora) is None                  # todavía no llega nada: no es una falla
     _con_pasadas(gh, ["20261214"], _t("2026-12-15T07:00"))
     assert R.horas_sin_novedad(gh, [V], gh.ahora) == 48
+
+
+# ---------------------------------------------------------------- correcciones de la verificación independiente (S227)
+def _dos_volcanes(tmp_path):
+    gh = Falso(_t("2026-12-15T07:00"))
+    gh.arts = [_art(1, nombre="grillas-Lascar"), _art(2), _art(3, creado="2026-12-15T06:30:00Z")]
+    gh.zips = {1: b"esto no es un zip", 2: _zip(**{f"{N}.npz": _npz_bytes(tmp_path)}), 3: _zip()}
+    return gh
+
+
+def test_un_artefacto_corrupto_no_detiene_a_los_demas_ni_se_reintenta(tmp_path, capsys):
+    gh = _dos_volcanes(tmp_path)
+    assert R.recoger(gh, ["Lascar", V], tmp_path / "w") == 1
+    assert "::warning" in capsys.readouterr().out
+    assert set(json.loads(gh.rel[R.TAG_ESTADO][R.ESTADO][0])["hechos"]) == {"1", "2", "3"}
+
+
+def test_si_falla_la_red_en_un_volcan_siguen_los_otros_y_se_respeta_el_orden(tmp_path):
+    """El artefacto siguiente del mismo volcán espera: si pasara antes, al reintentar el viejo taparía al Standard."""
+    gh = _dos_volcanes(tmp_path)
+    gh.arts = [_art(1, nombre="grillas-Lascar"), _art(4, nombre="grillas-Lascar", creado="2026-12-15T06:40:00Z"), _art(2)]
+    gh.zips[4] = _zip()
+    real = gh.bajar_artefacto
+    gh.bajar_artefacto = lambda i: (_ for _ in ()).throw(RuntimeError("red")) if i == 1 else real(i)
+    assert R.recoger(gh, ["Lascar", V], tmp_path / "w") == 1
+    assert set(json.loads(gh.rel[R.TAG_ESTADO][R.ESTADO][0])["hechos"]) == {"2"}
+
+
+def test_si_nada_se_pudo_hacer_la_corrida_queda_en_rojo(tmp_path):
+    gh = _dos_volcanes(tmp_path)
+    gh.artefactos = lambda n: (_ for _ in ()).throw(RuntimeError("GitHub caído"))
+    with pytest.raises(RuntimeError):
+        R.recoger(gh, ["Lascar", V], tmp_path / "w")
+
+
+def test_empacar_y_limpiar_siguen_si_falla_un_volcan(tmp_path):
+    gh = Falso(_t("2027-02-20T00:00"))
+    _con_pasadas(gh, ["20261201"], _t("2026-12-01T08:00"))
+    gh.rel["Lascar"] = {"Lascar_20261201_0500_VIIRS_SNPP.tif": (b"a", _t("2026-12-01T08:00"))}
+    real = gh.archivos
+    gh.archivos = lambda t: (_ for _ in ()).throw(RuntimeError("red")) if t == "Lascar" else real(t)
+    assert R.empacar(gh, ["Lascar", V], tmp_path, gh.ahora) == 1
+    assert R.limpiar(gh, ["Lascar", V], gh.ahora) == 1
+
+
+def test_vigila_cada_volcan_y_no_solo_el_mas_nuevo():
+    gh = Falso(_t("2026-12-17T07:00"))
+    _con_pasadas(gh, ["20261217"], _t("2026-12-17T06:00"))
+    gh.rel["Lascar"] = {"Lascar_20261214_0500_VIIRS_SNPP.tif": (b"a", _t("2026-12-14T07:00"))}
+    assert R.horas_sin_novedad(gh, [V, "Lascar"], gh.ahora) == 72
+
+
+class GhSimulado(R.GitHub):
+    """El cliente de verdad con un GitHub en memoria debajo, para cortar la subida en cada paso."""
+
+    def __init__(self, cortar=None):
+        self.destino, self.origen, self.cortar, self._vistos = "d/r", "o/r", cortar, {}
+        self.nube = {"X.zip": {"i": 1, "d": b"viejo"}}
+
+    def _archivos(self, tag):
+        return [{"n": n, "i": a["i"], "s": len(a["d"]), "f": "2027-01-11T00:00:00Z"} for n, a in self.nube.items()]
+
+    def _gh(self, *a, **k):
+        paso = a[1] if a[0] == "release" else a[2]
+        if self.cortar == paso:
+            raise RuntimeError("corte")
+        if paso == "upload":
+            assert Path(a[3]).name == "X.zip.nuevo"      # nunca directo sobre el que ya existe
+            self.nube[Path(a[3]).name] = {"i": 2, "d": Path(a[3]).read_bytes()}
+        elif paso == "DELETE":
+            self.nube = {n: x for n, x in self.nube.items() if str(x["i"]) != a[3].split("/")[-1]}
+        elif paso == "PATCH":
+            viejo = next(n for n, x in self.nube.items() if str(x["i"]) == a[3].split("/")[-1])
+            self.nube[a[-1].split("=")[1]] = self.nube.pop(viejo)
+
+
+@pytest.mark.parametrize("cortar,queda", [("upload", b"viejo"), ("DELETE", b"viejo"), ("PATCH", b"nuevo"), (None, b"nuevo")])
+def test_un_zip_nunca_se_pierde_si_se_corta_la_subida(tmp_path, monkeypatch, cortar, queda):
+    monkeypatch.setattr(R.time, "sleep", lambda s: None)
+    (tmp_path / "X.zip").write_bytes(b"nuevo")
+    gh = GhSimulado(cortar)
+    if cortar:
+        with pytest.raises(RuntimeError):
+            gh.reemplazar("m", tmp_path / "X.zip")
+    else:
+        gh.reemplazar("m", tmp_path / "X.zip")
+    gh.cortar = None
+    gh.reparar("m")
+    assert {n: a["d"] for n, a in gh.nube.items()} == {"X.zip": queda}
+
+
+def test_bajar_no_usa_la_api_y_comprueba_el_tamano(monkeypatch):
+    gh = GhSimulado()
+    gh._gh = lambda *a, **k: pytest.fail("consulta a la API")
+    vistos = []
+
+    def abrir(url, timeout):
+        vistos.append(url)
+        return io.BytesIO(b"viejo" if len(vistos) > 1 else b"vie")
+
+    monkeypatch.setattr(R, "urlopen", abrir)
+    monkeypatch.setattr(R.time, "sleep", lambda s: None)
+    assert gh.bajar("m", "X.zip", 5) == b"viejo" and len(vistos) == 2       # la primera vino cortada y se repitió
+    assert vistos[0] == "https://github.com/d/r/releases/download/m/X.zip"
