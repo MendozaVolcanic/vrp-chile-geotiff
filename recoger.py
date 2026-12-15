@@ -111,7 +111,10 @@ def recoger(gh, volcanes, trabajo, rama="main", prefijo="grillas-"):
         patron = re.compile(_PASADA.format(v=v) + r"\.npz", re.ASCII)
         try:
             for art in elegir(gh.artefactos(prefijo + v), {int(i) for i in estado}, rama):
-                total += _publicar(gh, v, gh.bajar_artefacto(art["id"]), patron, trabajo)
+                contenido = gh.bajar_artefacto(art["id"])
+                if len(contenido) != art.get("size_in_bytes", len(contenido)):
+                    raise RuntimeError(f"artefacto {art['id']} cortado: {len(contenido)} de {art['size_in_bytes']} bytes")
+                total += _publicar(gh, v, contenido, patron, trabajo)
                 estado[str(art["id"])] = art["created_at"]
                 corte = (gh.ahora - timedelta(days=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 estado = {i: f for i, f in estado.items() if f >= corte}
@@ -200,10 +203,19 @@ def limpiar(gh, volcanes, ahora):
 
 
 def horas_sin_novedad(gh, volcanes, ahora):
-    """Horas desde la última subida del volcán más atrasado, o None si todavía no llega ninguna pasada."""
-    ultimas = [max(f.values()) for f in ({n: s for n, s in gh.archivos(v).items() if n.endswith(".tif")}
-                                         for v in volcanes) if f]
-    return None if not ultimas else (ahora - min(ultimas)).total_seconds() / 3600
+    """Horas sin novedad del volcán más atrasado, o None si todavía no llega ninguna pasada. Un volcán del que nunca llegó
+    nada cuenta desde la primera pasada de los demás."""
+    subidas = [[f for n, f in gh.archivos(v).items() if n.endswith(".tif")] for v in volcanes]
+    if not any(subidas):
+        return None
+    primera = min(min(x) for x in subidas if x)
+    return (ahora - min(max(x, default=primera) for x in subidas)).total_seconds() / 3600
+
+
+def sin_archivar(gh, volcanes, ahora):
+    """Volcanes con pasadas sueltas que ya debieron pasar al ZIP mensual y borrarse (3 días de gracia)."""
+    corte = ahora - timedelta(days=DIAS_SUELTOS + 3)
+    return [v for v in volcanes if any(n.endswith(".tif") and _fecha(n) < corte for n in gh.archivos(v))]
 
 
 class GitHub:
@@ -328,6 +340,9 @@ def main():
         print("Sin pasadas todavía" if h is None else f"Última subida hace {h:.1f} h")
         if h is not None and h > HORAS_AVISO:
             print(f"::error::No llegan pasadas hace {h:.0f} h: revisar el NRT de VRP-chile y el flujo «Recoger pasadas»")
+            sys.exit(1)
+        if atrasados := sin_archivar(gh, VOLCANES, gh.ahora):
+            print(f"::error::No se están armando los ZIP mensuales de {', '.join(atrasados)}: revisar «Recoger pasadas»")
             sys.exit(1)
         return
     with tempfile.TemporaryDirectory() as d:

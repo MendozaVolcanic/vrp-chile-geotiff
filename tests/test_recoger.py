@@ -300,3 +300,28 @@ def test_bajar_no_usa_la_api_y_comprueba_el_tamano(monkeypatch):
     monkeypatch.setattr(R.time, "sleep", lambda s: None)
     assert gh.bajar("m", "X.zip", 5) == b"viejo" and len(vistos) == 2       # la primera vino cortada y se repitió
     assert vistos[0] == "https://github.com/d/r/releases/download/m/X.zip"
+
+
+def test_un_volcan_que_nunca_llega_cuenta_desde_la_primera_pasada_de_los_demas():
+    gh = Falso(_t("2026-12-17T07:00"))
+    gh.rel[V] = {f"{V}_20261214_0500_VIIRS_SNPP.tif": (b"a", _t("2026-12-14T07:00")),
+                 f"{V}_20261217_0500_VIIRS_SNPP.tif": (b"a", _t("2026-12-17T06:00"))}
+    assert R.horas_sin_novedad(gh, [V, "Lascar"], gh.ahora) == 72
+
+
+def test_avisa_si_las_pasadas_viejas_no_se_estan_archivando():
+    gh = Falso(_t("2027-02-20T00:00"))
+    _con_pasadas(gh, ["20261201", "20270115"], _t("2026-12-01T08:00"))
+    assert R.sin_archivar(gh, [V, "Lascar"], gh.ahora) == [V]
+    _con_pasadas(gh, ["20270105"], _t("2027-01-05T08:00"))       # 46 días: la limpieza todavía tiene plazo
+    assert R.sin_archivar(gh, [V], gh.ahora) == []
+
+
+def test_una_descarga_cortada_se_reintenta_y_no_se_da_por_hecha(tmp_path):
+    gh = Falso(_t("2026-12-15T07:00"))
+    entero = _zip(**{f"{N}.npz": _npz_bytes(tmp_path)})
+    gh.arts, gh.zips = [dict(_art(1), size_in_bytes=len(entero))], {1: entero[:100]}
+    with pytest.raises(RuntimeError):
+        R.recoger(gh, [V], tmp_path / "w")
+    gh.zips[1] = entero
+    assert R.recoger(gh, [V], tmp_path / "w") == 1
